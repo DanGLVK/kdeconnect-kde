@@ -83,10 +83,10 @@ private Q_SLOTS:
         QFETCH(bool, peerConnectionFinishesFirst);
         QFETCH(int, delay);
 
-        std::unique_ptr<QSslSocket> startedByPeer(connectFromPeer());
-        QVERIFY(startedByPeer);
         std::unique_ptr<QSslSocket> startedByUs(connectFromProvider());
         QVERIFY(startedByUs);
+        std::unique_ptr<QSslSocket> startedByPeer(connectFromPeer());
+        QVERIFY(startedByPeer);
 
         QSslSocket *higher = peerConnectionIsHigher ? startedByPeer.get() : startedByUs.get();
         QSslSocket *lower = peerConnectionIsHigher ? startedByUs.get() : startedByPeer.get();
@@ -118,10 +118,10 @@ private Q_SLOTS:
         QFETCH(bool, peerConnectionFinishesFirst);
         m_peerSupportsTieBreak = false;
 
-        std::unique_ptr<QSslSocket> startedByPeer(connectFromPeer());
-        QVERIFY(startedByPeer);
         std::unique_ptr<QSslSocket> startedByUs(connectFromProvider());
         QVERIFY(startedByUs);
+        std::unique_ptr<QSslSocket> startedByPeer(connectFromPeer());
+        QVERIFY(startedByPeer);
 
         QSslSocket *first = peerConnectionFinishesFirst ? startedByPeer.get() : startedByUs.get();
         QSslSocket *second = peerConnectionFinishesFirst ? startedByUs.get() : startedByPeer.get();
@@ -149,10 +149,10 @@ private Q_SLOTS:
     {
         QFETCH(QVariant, number);
 
-        std::unique_ptr<QSslSocket> startedByPeer(connectFromPeer());
-        QVERIFY(startedByPeer);
         std::unique_ptr<QSslSocket> startedByUs(connectFromProvider());
         QVERIFY(startedByUs);
+        std::unique_ptr<QSslSocket> startedByPeer(connectFromPeer());
+        QVERIFY(startedByPeer);
 
         QVERIFY(finishHandshake(startedByPeer.get(), HIGH_NUMBER));
         QVERIFY(finishHandshake(startedByUs.get(), number));
@@ -187,6 +187,19 @@ private Q_SLOTS:
         QVERIFY(finishHandshake(startedByPeer.get(), 1));
 
         verifyKept(startedByUs.get(), startedByPeer.get());
+    }
+
+    // If the peer is already connecting to us, we don't need to connect to it
+    void testDiscoveryAfterPeerConnection()
+    {
+        std::unique_ptr<QSslSocket> startedByPeer(connectFromPeer());
+        QVERIFY(startedByPeer);
+        std::unique_ptr<QSslSocket> startedByUs(connectFromProvider());
+        QVERIFY(!startedByUs);
+
+        // The rate limit has expired
+        startedByUs.reset(connectFromProvider());
+        QVERIFY(startedByUs);
     }
 
     // Without the tie-break we can't handle both connections, so we reject the one we receive
@@ -228,10 +241,10 @@ private Q_SLOTS:
     {
         QFETCH(bool, oldestFinishesFirst);
 
-        std::unique_ptr<QSslSocket> startedByPeer(connectFromPeer());
-        QVERIFY(startedByPeer);
         std::unique_ptr<QSslSocket> startedByUs(connectFromProvider());
         QVERIFY(startedByUs);
+        std::unique_ptr<QSslSocket> startedByPeer(connectFromPeer());
+        QVERIFY(startedByPeer);
 
         const qint64 newestNumber = m_receivedNumbers[startedByUs.get()] + 1;
         if (oldestFinishesFirst) {

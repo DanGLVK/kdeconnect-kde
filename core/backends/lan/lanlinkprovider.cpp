@@ -574,6 +574,11 @@ void LanLinkProvider::tcpPacketReceived()
         return;
     }
 
+    // Update the time, so we don't connect to them if we also discover them via mDNS or from another address
+    if (!isRecent(m_lastConnectionTimeByDeviceId, deviceId)) {
+        rateLimitByDeviceId(deviceId);
+    }
+
     // This socket will now be owned by the LanDeviceLink or we don't want more data to be received, forget about it
     disconnect(socket, &QIODevice::readyRead, this, &LanLinkProvider::tcpPacketReceived);
 

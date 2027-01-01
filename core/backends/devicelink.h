@@ -46,6 +46,12 @@ public:
 
     virtual QString address() const = 0;
 
+    // Human readable description of the link encryption, empty when the link is not encrypted
+    virtual QString encryptionDescription() const
+    {
+        return {};
+    }
+
 private:
     int priorityFromProvider;
     QString idFromProvider;

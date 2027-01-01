@@ -307,6 +307,12 @@ Kirigami.ScrollablePage {
                 hidden: !root.currentDevice.isReachable
                 section: "info"
                 device: root.currentDevice
+            },
+            PluginItem {
+                name: i18nd("kdeconnect-app", "Encryption: %1", root.currentDevice.encryptionDescription)
+                hidden: root.currentDevice.encryptionDescription.length === 0
+                section: "info"
+                device: root.currentDevice
             }
         ]
 

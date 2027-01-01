@@ -40,6 +40,8 @@ public:
         return hostAddress().toString();
     }
 
+    QString encryptionDescription() const override;
+
     QHostAddress hostAddress() const;
 
 private Q_SLOTS:

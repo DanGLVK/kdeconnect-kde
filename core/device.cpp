@@ -142,6 +142,18 @@ QString Device::connectionDescription() const
     return links.join(QStringLiteral(", "));
 }
 
+QString Device::encryptionDescription() const
+{
+    QStringList descriptions;
+    for (const DeviceLink *deviceLink : std::as_const(d->m_deviceLinks)) {
+        const QString description = deviceLink->encryptionDescription();
+        if (!description.isEmpty() && !descriptions.contains(description)) {
+            descriptions.append(description);
+        }
+    }
+    return descriptions.join(QStringLiteral(", "));
+}
+
 int Device::protocolVersion()
 {
     return d->m_deviceInfo.protocolVersion;

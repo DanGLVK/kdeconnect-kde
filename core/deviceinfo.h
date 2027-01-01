@@ -98,6 +98,11 @@ struct DeviceInfo {
     int protocolVersion;
     QSet<QString> incomingCapabilities;
     QSet<QString> outgoingCapabilities;
+    // Reported by the peer on its encrypted identity packet. The key exchange group is not
+    // readable through Qt, so it can only come from the remote end.
+    QString tlsProtocol;
+    QString tlsCipher;
+    QString tlsGroup;
 
     DeviceInfo(const QString &id,
                const QSslCertificate &certificate,
@@ -105,7 +110,10 @@ struct DeviceInfo {
                DeviceType type,
                int protocolVersion = 0,
                const QSet<QString> &incomingCapabilities = QSet<QString>(),
-               const QSet<QString> &outgoingCapabilities = QSet<QString>())
+               const QSet<QString> &outgoingCapabilities = QSet<QString>(),
+               const QString &tlsProtocol = QString(),
+               const QString &tlsCipher = QString(),
+               const QString &tlsGroup = QString())
         : id(id)
         , certificate(certificate)
         , name(name)
@@ -113,6 +121,9 @@ struct DeviceInfo {
         , protocolVersion(protocolVersion)
         , incomingCapabilities(incomingCapabilities)
         , outgoingCapabilities(outgoingCapabilities)
+        , tlsProtocol(tlsProtocol)
+        , tlsCipher(tlsCipher)
+        , tlsGroup(tlsGroup)
     {
     }
 
@@ -166,7 +177,10 @@ struct DeviceInfo {
                           DeviceType::FromString(np.get<QString>(QStringLiteral("deviceType"))),
                           np.get<int>(QStringLiteral("protocolVersion"), -1),
                           QSet<QString>(incomingCapabilities.begin(), incomingCapabilities.end()),
-                          QSet<QString>(outgoingCapabilities.begin(), outgoingCapabilities.end()));
+                          QSet<QString>(outgoingCapabilities.begin(), outgoingCapabilities.end()),
+                          np.get<QString>(QStringLiteral("tlsProtocol")),
+                          np.get<QString>(QStringLiteral("tlsCipher")),
+                          np.get<QString>(QStringLiteral("tlsGroup")));
     }
 
     static QString filterName(QString input)

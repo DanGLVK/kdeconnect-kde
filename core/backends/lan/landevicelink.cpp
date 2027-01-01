@@ -7,6 +7,7 @@
 #include "landevicelink.h"
 
 #include <QNetworkProxy>
+#include <QSslCipher>
 #include <QTimer>
 
 #include <KLocalizedString>
@@ -62,6 +63,39 @@ QHostAddress LanDeviceLink::hostAddress() const
         return QHostAddress::Null;
     }
     return LanLinkProvider::normalizeAddress(m_socket->peerAddress());
+}
+
+static QString protocolName(QSsl::SslProtocol protocol)
+{
+    switch (protocol) {
+    case QSsl::TlsV1_3:
+        return QStringLiteral("TLS 1.3");
+    case QSsl::TlsV1_2:
+        return QStringLiteral("TLS 1.2");
+    default:
+        return {};
+    }
+}
+
+QString LanDeviceLink::encryptionDescription() const
+{
+    // The peer reports what it negotiated. Prefer that view: Qt has no access to the key
+    // exchange group, and only the remote end can confirm that a hybrid group was used.
+    if (!m_deviceInfo.tlsProtocol.isEmpty()) {
+        QString protocol = m_deviceInfo.tlsProtocol;
+        protocol.replace(QLatin1String("TLSv"), QLatin1String("TLS "));
+        const QString detail = m_deviceInfo.tlsGroup.isEmpty() ? m_deviceInfo.tlsCipher : m_deviceInfo.tlsGroup;
+        return detail.isEmpty() ? protocol : QStringLiteral("%1 - %2").arg(protocol, detail);
+    }
+
+    if (!m_socket) {
+        return {};
+    }
+    const QString protocol = protocolName(m_socket->sessionProtocol());
+    if (protocol.isEmpty()) {
+        return {};
+    }
+    return QStringLiteral("%1 - %2").arg(protocol, m_socket->sessionCipher().name());
 }
 
 bool LanDeviceLink::sendPacket(NetworkPacket &np)

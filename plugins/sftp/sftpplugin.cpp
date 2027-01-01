@@ -187,8 +187,12 @@ QString SftpPlugin::mountPoint()
 {
     QString runtimePath = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
     if (runtimePath.isEmpty()) {
-        runtimePath = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
+        runtimePath = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
     }
+    if (runtimePath.isEmpty()) {
+        runtimePath = QDir::homePath() + QStringLiteral("/.cache");
+    }
+    QDir().mkpath(runtimePath);
     return QDir(runtimePath).absoluteFilePath(deviceId);
 }
 

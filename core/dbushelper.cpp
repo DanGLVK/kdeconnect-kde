@@ -9,6 +9,7 @@
 
 #include <QCoreApplication>
 #include <QDebug>
+#include <QDir>
 #include <QFile>
 #include <QProcess>
 #include <QRegularExpression>
@@ -31,9 +32,25 @@ void filterNonExportableCharacters(QString &s)
 
 #ifdef Q_OS_MACOS
 
-const QString PrivateDbusAddr = QStringLiteral("unix:tmpdir=/tmp");
-const QString PrivateDBusAddressPath = QStringLiteral("/tmp/private_dbus_address");
 const QString DBUS_LAUNCHD_SESSION_BUS_SOCKET = QStringLiteral("DBUS_LAUNCHD_SESSION_BUS_SOCKET");
+
+QString privateDbusDir()
+{
+    QString dir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    if (dir.isEmpty()) {
+        dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    }
+    if (dir.isEmpty()) {
+        dir = QDir::homePath() + QStringLiteral("/.cache");
+    }
+    QDir().mkpath(dir);
+    return dir;
+}
+
+QString privateDbusAddressPath()
+{
+    return QDir(privateDbusDir()).filePath(QStringLiteral("private_dbus_address"));
+}
 
 QProcess *m_dbusProcess = nullptr;
 
@@ -76,7 +93,9 @@ int startDBusDaemon()
 
     // Unset launchctl env and private dbus addr file, avoid block
     unsetLaunchctlEnv();
-    QFile privateDBusAddressFile(PrivateDBusAddressPath);
+    const QString privateDbusAddr = QStringLiteral("unix:tmpdir=%1").arg(privateDbusDir());
+    const QString privateDBusAddressPath = privateDbusAddressPath();
+    QFile privateDBusAddressFile(privateDBusAddressPath);
     if (privateDBusAddressFile.exists()) {
         privateDBusAddressFile.resize(0);
     }
@@ -98,13 +117,13 @@ int startDBusDaemon()
                                  QStringLiteral("--config-file"),
                                  kdeconnectDBusConfiguration,
                                  QStringLiteral("--address"),
-                                 PrivateDbusAddr});
+                                 privateDbusAddr});
     m_dbusProcess->setWorkingDirectory(QCoreApplication::applicationDirPath());
-    m_dbusProcess->setStandardOutputFile(PrivateDBusAddressPath);
+    m_dbusProcess->setStandardOutputFile(privateDBusAddressPath);
     m_dbusProcess->start();
     m_dbusProcess->waitForStarted();
 
-    QFile dbusAddressFile(PrivateDBusAddressPath);
+    QFile dbusAddressFile(privateDBusAddressPath);
 
     if (!dbusAddressFile.open(QFile::ReadOnly | QFile::Text)) {
         qCCritical(KDECONNECT_CORE) << "Private DBus enabled but error read private dbus address conf";
@@ -132,7 +151,7 @@ int startDBusDaemon()
     qCDebug(KDECONNECT_CORE) << "Private dbus address: " << addr;
 
     QRegularExpressionMatch path;
-    if (!addr.contains(QRegularExpression(QStringLiteral("path=(?<path>/tmp/dbus-[A-Za-z0-9]+)")), &path)) {
+    if (!addr.contains(QRegularExpression(QStringLiteral("path=(?<path>[^,]+)")), &path)) {
         qCCritical(KDECONNECT_CORE) << "Fail to parse dbus address";
         return -3;
     }

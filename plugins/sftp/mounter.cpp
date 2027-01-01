@@ -149,9 +149,6 @@ void Mounter::onStarted()
     m_started = true;
     Q_EMIT mounted();
 
-    // m_proc->setStandardOutputFile("/tmp/kdeconnect-sftp.out");
-    // m_proc->setStandardErrorFile("/tmp/kdeconnect-sftp.err");
-
     auto proc = m_proc;
     connect(m_proc, &KProcess::readyReadStandardError, this, [proc]() {
         qCDebug(KDECONNECT_PLUGIN_SFTP) << "stderr: " << proc->readAll();

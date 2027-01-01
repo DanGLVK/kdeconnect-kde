@@ -13,11 +13,13 @@
 
 #include <KPluginFactory>
 #include <QBuffer>
+#include <QDir>
 #include <QEventLoop>
 #include <QFileInfo>
 #include <QImage>
 #include <QMimeType>
 #include <QObject>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QUrl>
 #include <QVariant>
@@ -163,8 +165,20 @@ void ClipboardPlugin::receivePacket(const NetworkPacket &np)
 {
     if (np.type() == PACKET_TYPE_CLIPBOARD_FILE) {
         if (np.hasPayload() && np.has(QStringLiteral("filename"))) {
-            QTemporaryDir tmpDir;
+            QString tempBase = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+            if (tempBase.isEmpty()) {
+                tempBase = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+            }
+            if (tempBase.isEmpty()) {
+                tempBase = QDir::homePath() + QStringLiteral("/.cache");
+            }
+            QDir().mkpath(tempBase);
+            QTemporaryDir tmpDir(QDir(tempBase).filePath(QStringLiteral("kdeconnect-clipboard-XXXXXX")));
             tmpDir.setAutoRemove(false);
+            if (!tmpDir.isValid()) {
+                qCWarning(KDECONNECT_PLUGIN_CLIPBOARD) << "Could not create clipboard temporary directory in" << tempBase;
+                return;
+            }
 
             const auto filename = np.get<QString>(QStringLiteral("filename"));
             const QString filePath = QDir::cleanPath(tmpDir.filePath(filename));

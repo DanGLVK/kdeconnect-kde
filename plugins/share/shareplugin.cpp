@@ -179,12 +179,20 @@ void SharePlugin::receivePacket(const NetworkPacket &np)
                 proc->write(text.toUtf8());
                 proc->closeWriteChannel();
             } else {
+                QString tempBase = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+                if (tempBase.isEmpty()) {
+                    tempBase = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+                }
+                if (tempBase.isEmpty()) {
+                    tempBase = QDir::homePath() + QStringLiteral("/.cache");
+                }
+                QDir().mkpath(tempBase);
                 QTemporaryFile tmpFile;
-                QString tmpFilename = QDir::tempPath() + QStringLiteral("/kdeconnect-XXXXXX.txt");
+                QString tmpFilename = QDir(tempBase).filePath(QStringLiteral("kdeconnect-XXXXXX.txt"));
                 tmpFile.setFileTemplate(tmpFilename);
                 tmpFile.setAutoRemove(false);
                 if (!tmpFile.open()) {
-                    qWarning() << "Couldn't open temp file:" << tmpFilename;
+                    qWarning() << "Couldn't open temporary text file in" << tempBase;
                     return;
                 }
                 tmpFile.write(text.toUtf8());

@@ -2,9 +2,11 @@
 
 This checkout is a personal patch stack on top of upstream KDE Connect:
 
-- `Show the link encryption on the device page` (PQC negotiation readout)
-- `Use in-memory PBI artwork over D-Bus in MPRIS sender`
-- `Add kdeconnect-desktop boot updater` (this script and note)
+- `add: link encryption readout on the device page` (PQC negotiation readout)
+- `add: in-memory PBI artwork transfer in the MPRIS sender`
+- `add: boot-time updater for the KDE Connect desktop patch stack`
+- `fix: keep KDE Connect notification icons in memory`
+- `fix: stop storing runtime helper files in /tmp`
 
 The public fork is `https://github.com/DanGLVK/kdeconnect-kde`. The local
 `origin` remote stays pointed at `invent.kde.org/network/kdeconnect-kde.git`

@@ -21,7 +21,7 @@ The received packets will contain the following fields:
 
 Additionally the packet can contain a payload with the icon of the notification
 in PNG format. If there another field will be present:
-    "payloadHash" (string): MD5 hash of the payload. Used as a filename to store the payload.
+    "payloadHash" (string): MD5 hash of the payload. Used as an in-memory cache key for the icon.
 
 Also if the notification is a conversation (e.g. Whatsapp message) additional fields will be present:
     "conversation" (JSONArray): All messages in that notification.

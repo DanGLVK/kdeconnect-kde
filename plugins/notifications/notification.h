@@ -7,7 +7,7 @@
 #pragma once
 
 #include <KNotification>
-#include <QDir>
+#include <QByteArray>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
@@ -18,8 +18,6 @@
 
 #include <core/device.h>
 #include <core/networkpacket.h>
-
-class KJob;
 
 class Notification : public QObject
 {
@@ -68,7 +66,10 @@ public:
     }
     QString iconPath() const
     {
-        return m_contents.iconPath;
+        if (m_contents.iconData.isEmpty()) {
+            return {};
+        }
+        return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(m_contents.iconData.toBase64());
     }
     bool dismissable() const
     {
@@ -80,7 +81,7 @@ public:
     }
     bool hasIcon() const
     {
-        return !m_contents.iconPath.isEmpty();
+        return !m_contents.iconData.isEmpty();
     }
     QStringList actions() const
     {
@@ -126,7 +127,7 @@ private:
         QString text;
         QString groupName;
         bool dismissable;
-        QString iconPath;
+        QByteArray iconData;
         QString requestReplyId;
         QStringList actions;
         QJsonArray conversation;
@@ -139,7 +140,6 @@ private:
     std::optional<Contents> m_lastPublishedContents;
     QString m_payloadHash;
     QPointer<KNotification> m_notification;
-    QDir m_imagesDir;
     bool m_silent;
     const Device *m_device;
 
@@ -153,11 +153,7 @@ private:
         }
     };
 
-    void loadIcon(const NetworkPacket &np);
-    void iconDownloaded(KJob *job);
     void updateKNotification();
 
     QString getConversationMessages(bool supportsMarkup) const;
-
-    static QMap<QString, FileTransferJob *> s_downloadsInProgress;
 };

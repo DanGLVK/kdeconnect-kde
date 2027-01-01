@@ -124,10 +124,13 @@ Kirigami.ScrollablePage {
                                     RowLayout {
                                         Layout.alignment: Qt.AlignVCenter
 
-                                        Kirigami.Icon {
+                                        Image {
                                             id: notificationIcon
 
                                             source: listitem.model.appIcon
+                                            sourceSize.width: Kirigami.Units.iconSizes.smallMedium
+                                            sourceSize.height: Kirigami.Units.iconSizes.smallMedium
+                                            fillMode: Image.PreserveAspectFit
                                             Layout.preferredWidth: Kirigami.Units.iconSizes.smallMedium
                                             Layout.preferredHeight: Kirigami.Units.iconSizes.smallMedium
                                             Layout.alignment: Qt.AlignVCenter

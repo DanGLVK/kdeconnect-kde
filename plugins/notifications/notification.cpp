@@ -10,39 +10,148 @@
 #include <KLocalizedString>
 #include <KNotification>
 #include <KNotificationReplyAction>
-#include <QFile>
-#include <QIcon>
+#include <QAbstractSocket>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QPixmap>
+#include <QSharedPointer>
 #include <QString>
-#include <QUrl>
 #include <QtGlobal>
 #include <knotifications_version.h>
 
-#include <core/filetransferjob.h>
 #include <core/notificationserverinfo.h>
 
-QMap<QString, FileTransferJob *> Notification::s_downloadsInProgress;
+class NotificationIconDownload : public QObject
+{
+    Q_OBJECT
+
+public:
+    NotificationIconDownload(const QString &hash, const NetworkPacket &packet)
+        : QObject()
+        , m_hash(hash)
+        , m_payload(packet.payload())
+        , m_expectedSize(packet.payloadSize())
+    {
+        if (!m_payload) {
+            QMetaObject::invokeMethod(
+                this,
+                [this] {
+                    finish();
+                },
+                Qt::QueuedConnection);
+            return;
+        }
+
+        connect(m_payload.data(), &QIODevice::readyRead, this, &NotificationIconDownload::readAvailable);
+        connect(m_payload.data(), &QIODevice::readChannelFinished, this, &NotificationIconDownload::channelFinished);
+        if (auto *socket = qobject_cast<QAbstractSocket *>(m_payload.data())) {
+            connect(socket, &QAbstractSocket::errorOccurred, this, &NotificationIconDownload::socketError);
+            connect(socket, &QAbstractSocket::disconnected, this, &NotificationIconDownload::channelFinished);
+        }
+        QMetaObject::invokeMethod(
+            this,
+            [this] {
+                readAvailable();
+            },
+            Qt::QueuedConnection);
+    }
+
+Q_SIGNALS:
+    void completed(const QString &hash, const QByteArray &data);
+
+private:
+    void readAvailable()
+    {
+        if (m_done || !m_payload) {
+            return;
+        }
+        if (m_payload->bytesAvailable() > 0) {
+            m_data.append(m_payload->readAll());
+        }
+        if (m_expectedSize >= 0 && m_data.size() >= m_expectedSize) {
+            finish();
+        }
+    }
+
+    void channelFinished()
+    {
+        if (m_done) {
+            return;
+        }
+        readAvailable();
+        if (m_done) {
+            return;
+        }
+        if (m_expectedSize >= 0 && m_data.size() < m_expectedSize) {
+            m_data.clear();
+        }
+        finish();
+    }
+
+    void socketError()
+    {
+        if (m_done) {
+            return;
+        }
+        readAvailable();
+        if (m_done) {
+            return;
+        }
+        m_data.clear();
+        finish();
+    }
+
+    void finish()
+    {
+        if (m_done) {
+            return;
+        }
+        m_done = true;
+        if (m_payload) {
+            QObject::disconnect(m_payload.data(), nullptr, this, nullptr);
+            if (m_payload->isOpen()) {
+                m_payload->close();
+            }
+        }
+        Q_EMIT completed(m_hash, m_data);
+    }
+
+    QString m_hash;
+    QSharedPointer<QIODevice> m_payload;
+    QByteArray m_data;
+    qint64 m_expectedSize = -1;
+    bool m_done = false;
+};
+
+static QHash<QString, QByteArray> &iconCache()
+{
+    static QHash<QString, QByteArray> cache;
+    return cache;
+}
+
+static QHash<QString, NotificationIconDownload *> &iconDownloadsInProgress()
+{
+    static QHash<QString, NotificationIconDownload *> downloads;
+    return downloads;
+}
+
+static void cacheIcon(const QString &hash, const QByteArray &data)
+{
+    if (data.isEmpty()) {
+        return;
+    }
+    if (iconCache().size() >= 64) {
+        iconCache().clear();
+    }
+    iconCache().insert(hash, data);
+}
 
 Notification::Notification(const NetworkPacket &np, const Device *device, QObject *parent)
     : QObject(parent)
-    , m_imagesDir()
     , m_device(device)
 {
-    // Make a own directory for each user so no one can see each others icons
-    QString username;
-#ifdef Q_OS_WIN
-    username = QString::fromLatin1(qgetenv("USERNAME"));
-#else
-    username = QString::fromLatin1(qgetenv("USER"));
-#endif
-
-    m_imagesDir.setPath(QDir::temp().absoluteFilePath(QStringLiteral("kdeconnect_") + username));
-    m_imagesDir.mkpath(m_imagesDir.absolutePath());
-    QFile(m_imagesDir.absolutePath()).setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
-
     update(np);
 }
 
@@ -141,7 +250,11 @@ void Notification::updateKNotification()
         });
     }
 
-    m_notification->setPixmap(m_contents.iconPath.isEmpty() ? QPixmap() : QPixmap(m_contents.iconPath, "PNG"));
+    QPixmap icon;
+    if (!m_contents.iconData.isEmpty()) {
+        icon.loadFromData(m_contents.iconData);
+    }
+    m_notification->setPixmap(icon);
 }
 
 QString Notification::text() const
@@ -216,48 +329,45 @@ void Notification::update(const NetworkPacket &np)
         m_contents.actions.append(value.toString());
     }
 
-    m_contents.iconPath.clear();
-    if (!m_payloadHash.isEmpty()) {
-        const QString dir = QDir::cleanPath(m_imagesDir.absolutePath());
-        const QString filePath = QDir::cleanPath(m_imagesDir.absoluteFilePath(m_payloadHash));
-        if (filePath.startsWith(dir + QStringLiteral("/"))) {
-            m_contents.iconPath = filePath;
-        } else {
-            qCWarning(KDECONNECT_PLUGIN_NOTIFICATIONS) << "Directory traversal detected";
-        }
-    }
-
-    // The file already exists while it's being downloaded, so check for a download in progress before QFileInfo::exists
-    FileTransferJob *fileTransferJob = s_downloadsInProgress.value(m_contents.iconPath);
-    if (m_contents.iconPath.isEmpty() || (!fileTransferJob && QFileInfo::exists(m_contents.iconPath))) {
+    m_contents.iconData.clear();
+    if (m_payloadHash.isEmpty()) {
         show();
-    } else {
-        if (!fileTransferJob) {
-            fileTransferJob = np.createPayloadTransferJob(QUrl::fromLocalFile(m_contents.iconPath));
-            s_downloadsInProgress[m_contents.iconPath] = fileTransferJob;
-            // Use the job as context, so the entry is removed even if no Notification is waiting for it anymore
-            connect(fileTransferJob, &KJob::result, fileTransferJob, [path = m_contents.iconPath] {
-                s_downloadsInProgress.remove(path);
-            });
-            fileTransferJob->start();
-        }
-
-        // Unique, since update() can call this again while the same icon is still downloading
-        connect(fileTransferJob, &FileTransferJob::result, this, &Notification::iconDownloaded, Qt::UniqueConnection);
-    }
-}
-
-void Notification::iconDownloaded(KJob *job)
-{
-    // Ignore downloads of an icon that a later update replaced
-    if (static_cast<FileTransferJob *>(job)->destination() != QUrl::fromLocalFile(m_contents.iconPath)) {
         return;
     }
-    if (job->error()) {
-        qCDebug(KDECONNECT_PLUGIN_NOTIFICATIONS) << "Error in FileTransferJob: " << job->errorString();
-        m_contents.iconPath.clear();
+
+    if (const auto cachedIcon = iconCache().constFind(m_payloadHash); cachedIcon != iconCache().constEnd()) {
+        m_contents.iconData = cachedIcon.value();
+        show();
+        return;
     }
-    show();
+
+    NotificationIconDownload *download = iconDownloadsInProgress().value(m_payloadHash);
+    if (!download) {
+        if (!np.payload()) {
+            show();
+            return;
+        }
+        download = new NotificationIconDownload(m_payloadHash, np);
+        iconDownloadsInProgress().insert(m_payloadHash, download);
+        connect(download, &NotificationIconDownload::completed, download, [download](const QString &hash) {
+            if (iconDownloadsInProgress().value(hash) == download) {
+                iconDownloadsInProgress().remove(hash);
+            }
+            download->deleteLater();
+        });
+    }
+
+    connect(download, &NotificationIconDownload::completed, this, [this, hash = m_payloadHash](const QString &completedHash, const QByteArray &data) {
+        if (m_payloadHash != completedHash) {
+            return;
+        }
+        if (!data.isEmpty()) {
+            m_contents.iconData = data;
+            cacheIcon(completedHash, data);
+        }
+        show();
+    });
 }
 
 #include "moc_notification.cpp"
+#include "notification.moc"

@@ -7,8 +7,10 @@
 #include "kiokdeconnect.h"
 
 #include <QDBusMetaType>
+#include <QEventLoop>
 #include <QThread>
 
+#include <KIO/TransferJob>
 #include <KLocalizedString>
 #include <kio_version.h>
 
@@ -415,6 +417,71 @@ KIO::WorkerResult KioKdeconnect::get(const QUrl &url)
 
     mimeType(QLatin1String(""));
     return KIO::WorkerResult::pass();
+}
+
+KIO::WorkerResult KioKdeconnect::put(const QUrl &url, int permissions, KIO::JobFlags flags)
+{
+    qCDebug(KDECONNECT_KIO) << "Put:" << url;
+
+    QUrl newUrl = url;
+    if (url.scheme() == QLatin1String("kdeconnect") && !rewriteUrl(url, newUrl)) {
+        return KIO::WorkerResult::fail(KIO::ERR_MALFORMED_URL, url.toDisplayString());
+    }
+
+    // Disable KIO's temporary ".part" sibling on the sshfs mount; otherwise the
+    // phone shows two copies during overwrite. This trades the old file's safety
+    // net for in-place replacement.
+    KIO::TransferJob *job = KIO::put(newUrl, permissions, flags | KIO::HideProgressInfo);
+    job->setUiDelegate(nullptr);
+    job->setMetaData(allMetaData());
+    job->addMetaData(QStringLiteral("MarkPartial"), QStringLiteral("false"));
+
+    QEventLoop loop;
+    KIO::WorkerResult result = KIO::WorkerResult::pass();
+
+    connect(job, &KJob::result, &loop, [&](KJob *finishedJob) {
+        if (finishedJob->error() != 0) {
+            result = KIO::WorkerResult::fail(finishedJob->error(), finishedJob->errorText());
+        }
+        loop.quit();
+    });
+    connect(job, &KJob::warning, this, [this](KJob *, const QString &msg) {
+        warning(msg);
+    });
+    connect(job, &KJob::infoMessage, this, [this](KJob *, const QString &msg) {
+        infoMessage(msg);
+    });
+    connect(job, &KJob::totalSize, this, [this](KJob *, qulonglong size) {
+        totalSize(size);
+    });
+    connect(job, &KJob::processedSize, this, [this](KJob *, qulonglong size) {
+        processedSize(size);
+    });
+    connect(job, &KJob::speed, this, [this](KJob *, ulong bytesPerSecond) {
+        speed(bytesPerSecond);
+    });
+    connect(job, &KIO::TransferJob::data, this, [this](KIO::Job *, const QByteArray &chunk) {
+        data(chunk);
+    });
+    connect(job, &KIO::TransferJob::dataReq, this, [this](KIO::Job *, QByteArray &chunk) {
+        dataReq();
+        readData(chunk);
+    });
+    connect(job, &KIO::TransferJob::mimeTypeFound, this, [this](KIO::Job *, const QString &type) {
+        mimeType(type);
+    });
+    connect(job, &KIO::TransferJob::canResume, this, [this](KIO::Job *, KIO::filesize_t offset) {
+        canResume(offset);
+    });
+    connect(job, &KIO::TransferJob::redirection, &loop, [&](KIO::Job *redirectJob, const QUrl &newRedirectUrl) {
+        redirection(newRedirectUrl);
+        redirectJob->kill(KJob::Quietly);
+        result = KIO::WorkerResult::pass();
+        loop.quit();
+    });
+
+    loop.exec();
+    return result;
 }
 
 #include "kiokdeconnect.moc"

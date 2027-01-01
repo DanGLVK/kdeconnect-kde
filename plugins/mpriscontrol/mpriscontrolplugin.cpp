@@ -6,6 +6,7 @@
 
 #include "mpriscontrolplugin.h"
 
+#include <QBuffer>
 #include <QDBusArgument>
 #include <QDBusMessage>
 #include <QDBusReply>
@@ -235,6 +236,31 @@ bool MprisControlPlugin::sendAlbumArt(const NetworkPacket &np)
     QString requestedAlbumArtUrl = np.get<QString>(QStringLiteral("albumArtUrl"));
     if (!playerAlbumArtUrl.isValid() || playerAlbumArtUrl != QUrl(requestedAlbumArtUrl)) {
         return false;
+    }
+
+    // Plasma Browser Integration exposes in-memory artwork through its own D-Bus interface.
+    if (it.value().serviceName().startsWith(QStringLiteral("org.mpris.MediaPlayer2.plasma-browser-integration"))) {
+        QDBusMessage message = QDBusMessage::createMethodCall(it.value().serviceName(),
+                                                              QStringLiteral("/org/mpris/MediaPlayer2"),
+                                                              QStringLiteral("org.kde.plasma.browser_integration.Artwork"),
+                                                              QStringLiteral("GetArtwork"));
+        message << requestedAlbumArtUrl;
+        const QDBusMessage reply = QDBusConnection::sessionBus().call(message, QDBus::Block, 5000);
+        if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()) {
+            const QByteArray data = reply.arguments().constFirst().toByteArray();
+            if (!data.isEmpty()) {
+                QSharedPointer<QBuffer> buffer(new QBuffer());
+                buffer->setData(data);
+
+                NetworkPacket answer(PACKET_TYPE_MPRIS);
+                answer.set(QStringLiteral("transferringAlbumArt"), true);
+                answer.set(QStringLiteral("player"), player);
+                answer.set(QStringLiteral("albumArtUrl"), requestedAlbumArtUrl);
+                answer.setPayload(buffer, buffer->size());
+                sendPacket(answer);
+                return true;
+            }
+        }
     }
 
     // Only support sending local files

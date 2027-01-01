@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=KDE Connect Desktop (boot update)
+GenericName=Rebase, build and install patched KDE Connect
+Comment=Rebases the local KDE Connect patch stack onto upstream, builds, installs via pkexec when changed, and restarts kdeconnectd
+Exec=/bin/sh -c "exec \\$HOME/.local/bin/kdeconnect-desktop-boot"
+Terminal=false
+Hidden=false
+NoDisplay=false
+X-KDE-AutostartAfter=plasma-shell
+Categories=System;

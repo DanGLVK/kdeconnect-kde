@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+#
+# kdeconnect-desktop-boot
+# -----------------------
+# Keeps the personal KDE Connect desktop fork in sync with upstream while
+# preserving its local patch stack, and installs a fresh build when needed.
+#
+# Local patch stack (on top of upstream master):
+#   1. PQC link encryption description/readout
+#   2. In-memory Plasma Browser Integration MPRIS artwork over D-Bus
+#   3. This updater and its documentation
+#
+# On each run:
+#   1. fetch upstream (origin/master), rebase local master onto it
+#   2. build in the existing build directory if HEAD changed since last install
+#   3. sync the rebased patch stack to the personal GitHub fork
+#   4. install with pkexec when the installed commit marker is stale
+#   5. restart the user kdeconnectd service after a successful install
+#
+# Environment overrides:
+#   KDE_CONNECT_DIR         repo clone (default: $HOME/kdeconnect-kde)
+#   KDE_CONNECT_BUILD_DIR   build directory (default: $REPO_DIR/build)
+#   KDE_CONNECT_BRANCH      branch to maintain (default: master)
+#   KDE_CONNECT_FORK_URL    personal fork URL
+#   KDE_CONNECT_SKIP_PUSH=1 skip fork sync
+#   KDE_CONNECT_SKIP_INSTALL=1 build only, do not pkexec/install/mark
+#
+set -uo pipefail
+
+REPO_DIR="${KDE_CONNECT_DIR:-$HOME/kdeconnect-kde}"
+BUILD_DIR="${KDE_CONNECT_BUILD_DIR:-$REPO_DIR/build}"
+BRANCH="${KDE_CONNECT_BRANCH:-master}"
+FORK_URL="${KDE_CONNECT_FORK_URL:-https://github.com/DanGLVK/kdeconnect-kde.git}"
+UPSTREAM_REMOTE="${KDE_CONNECT_UPSTREAM_REMOTE:-origin}"
+STATE_DIR="${KDE_CONNECT_STATE_DIR:-$HOME/.local/share/kdeconnect-desktop}"
+LOG_FILE="$STATE_DIR/boot-update.log"
+MARKER_FILE="$STATE_DIR/installed-commit"
+LOCK_FILE="$STATE_DIR/update.lock"
+DAEMON_SERVICE="${KDE_CONNECT_DAEMON_SERVICE:-app-org.kde.kdeconnect.daemon@autostart.service}"
+
+mkdir -p "$STATE_DIR"
+log()  { printf '[%s] %s\n' "$(date '+%F %T')" "$*"   | tee -a "$LOG_FILE"; }
+err()  { printf '[%s] ERROR: %s\n' "$(date '+%F %T')" "$*" >&2 | tee -a "$LOG_FILE"; }
+have_cmd() { command -v "$1" >/dev/null 2>&1; }
+notify() {
+    if have_cmd notify-send; then
+        notify-send "KDE Connect updater" "$*" 2>/dev/null || true
+    fi
+}
+
+if have_cmd flock; then
+    exec 9>"$LOCK_FILE"
+    if ! flock -n 9; then
+        err "Another updater instance is already running."
+        exit 1
+    fi
+fi
+
+if [[ ! -d "$REPO_DIR/.git" ]]; then
+    err "KDE Connect repo not found at $REPO_DIR"
+    notify "KDE Connect updater failed: repo not found."
+    exit 1
+fi
+
+cd "$REPO_DIR" || exit 1
+log "================ kdeconnect-desktop boot update ================"
+
+if [[ "$(git rev-parse --abbrev-ref HEAD)" != "$BRANCH" ]]; then
+    err "Repo is on branch '$(git rev-parse --abbrev-ref HEAD)', expected '$BRANCH'."
+    notify "KDE Connect updater failed: wrong branch."
+    exit 1
+fi
+
+# Keep the upstream remote untouched (origin is invent.kde.org for this checkout).
+FORK_REMOTE="fork"
+if git remote get-url "$FORK_REMOTE" >/dev/null 2>&1; then
+    git remote set-url "$FORK_REMOTE" "$FORK_URL"
+else
+    git remote add "$FORK_REMOTE" "$FORK_URL"
+fi
+
+# ---------------------------------------------------------------------------
+# 1. Fetch upstream and rebase the local patch stack onto it
+# ---------------------------------------------------------------------------
+UPSTREAM_REF="$UPSTREAM_REMOTE/$BRANCH"
+UPSTREAM_FETCHED=0
+log "Fetching upstream ($UPSTREAM_REMOTE $BRANCH)..."
+if timeout 60 git fetch --tags --quiet "$UPSTREAM_REMOTE" "$BRANCH" >>"$LOG_FILE" 2>&1; then
+    UPSTREAM_FETCHED=1
+else
+    err "Upstream fetch failed; keeping existing local patch state."
+fi
+
+if [[ "$UPSTREAM_FETCHED" == "1" ]] && git rev-parse --verify --quiet "$UPSTREAM_REF" >/dev/null 2>&1; then
+    if git merge-base --is-ancestor "$UPSTREAM_REF" HEAD; then
+        log "Patch stack already contains $UPSTREAM_REF."
+    else
+        log "Rebasing patch stack onto $UPSTREAM_REF..."
+        if git rebase --autostash "$UPSTREAM_REF" >>"$LOG_FILE" 2>&1; then
+            log "Rebase succeeded."
+        else
+            err "Rebase failed; aborting to preserve the previous working state."
+            git rebase --abort >>"$LOG_FILE" 2>&1 || true
+            notify "KDE Connect updater: rebase conflict; update was not installed."
+            exit 1
+        fi
+    fi
+fi
+
+LOCAL_COMMIT="$(git rev-parse HEAD)"
+
+# ---------------------------------------------------------------------------
+# 2. Sync the rebased patch stack to the personal fork
+# ---------------------------------------------------------------------------
+sync_fork() {
+    if [[ "${KDE_CONNECT_SKIP_PUSH:-0}" == "1" ]]; then
+        log "Skipping fork sync (KDE_CONNECT_SKIP_PUSH=1)."
+        return 0
+    fi
+
+    log "Fetching personal fork..."
+    if ! timeout 60 git fetch --quiet "$FORK_REMOTE" "$BRANCH" >>"$LOG_FILE" 2>&1; then
+        err "Fork fetch failed; not pushing."
+        return 0
+    fi
+
+    local remote_commit
+    remote_commit="$(git rev-parse --verify --quiet "refs/remotes/$FORK_REMOTE/$BRANCH" || true)"
+    if [[ "$remote_commit" == "$LOCAL_COMMIT" ]]; then
+        log "Fork is already at $LOCAL_COMMIT."
+        return 0
+    fi
+
+    log "Pushing patch stack $LOCAL_COMMIT to $FORK_REMOTE/$BRANCH..."
+    if timeout 60 git push --force-with-lease "$FORK_REMOTE" "HEAD:refs/heads/$BRANCH" >>"$LOG_FILE" 2>&1; then
+        log "Fork updated."
+    else
+        err "Fork push failed; local build/install continues."
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# 3. Build only when the checked-out commit differs from the installed marker
+# ---------------------------------------------------------------------------
+if [[ -f "$MARKER_FILE" ]] && [[ "$(cat "$MARKER_FILE" 2>/dev/null)" == "$LOCAL_COMMIT" ]]; then
+    log "Already installed commit $LOCAL_COMMIT; nothing to build."
+    sync_fork
+    log "================== up to date =================="
+    exit 0
+fi
+
+log "Commit $LOCAL_COMMIT differs from installed marker; building."
+if [[ ! -f "$BUILD_DIR/CMakeCache.txt" ]]; then
+    log "Configuring build directory $BUILD_DIR..."
+    if ! cmake -S "$REPO_DIR" -B "$BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG_FILE" 2>&1; then
+        err "CMake configure failed."
+        notify "KDE Connect updater: configure failed."
+        exit 1
+    fi
+fi
+
+log "Building with $(nproc) jobs..."
+if ! cmake --build "$BUILD_DIR" -j"$(nproc)" >>"$LOG_FILE" 2>&1; then
+    err "Build failed; not installing."
+    notify "KDE Connect updater: build failed."
+    exit 1
+fi
+log "Build succeeded."
+
+sync_fork
+
+if [[ "${KDE_CONNECT_SKIP_INSTALL:-0}" == "1" ]]; then
+    log "Skipping install (KDE_CONNECT_SKIP_INSTALL=1)."
+    exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# 4. Install via pkexec only after a successful build
+# ---------------------------------------------------------------------------
+log "Installing build from $BUILD_DIR via pkexec..."
+if ! pkexec /usr/bin/cmake --install "$BUILD_DIR" >>"$LOG_FILE" 2>&1; then
+    err "Install failed or was cancelled; install marker unchanged."
+    notify "KDE Connect updater: install cancelled or failed."
+    exit 1
+fi
+log "Install succeeded."
+
+printf '%s\n' "$LOCAL_COMMIT" > "$MARKER_FILE"
+
+if systemctl --user restart "$DAEMON_SERVICE" >>"$LOG_FILE" 2>&1; then
+    log "Restarted $DAEMON_SERVICE."
+else
+    err "Could not restart $DAEMON_SERVICE; reload KDE Connect manually."
+fi
+
+notify "KDE Connect updated to ${LOCAL_COMMIT:0:12}."
+log "================== update complete =================="
